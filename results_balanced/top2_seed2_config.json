@@ -1,0 +1,44 @@
+{
+  "args": {
+    "top_k": 2,
+    "seed": 2,
+    "steps": 300,
+    "batch_size": 32,
+    "seq_len": 64,
+    "lr": 0.001,
+    "eval_every": 100,
+    "warmup_steps": 20,
+    "aux_coef": 0.01,
+    "out_dir": "results_balanced"
+  },
+  "model": {
+    "vocab_size": 8192,
+    "d_model": 128,
+    "n_heads": 4,
+    "n_layers": 2,
+    "d_ff": 512,
+    "n_experts": 4,
+    "top_k": 2,
+    "max_seq_len": 128,
+    "dropout": 0.1
+  },
+  "expert_load": [
+    [
+      0.30369025468826294,
+      0.23257122933864594,
+      0.23784467577934265,
+      0.22589384019374847
+    ],
+    [
+      0.2789912819862366,
+      0.18972426652908325,
+      0.0532674640417099,
+      0.47801700234413147
+    ]
+  ],
+  "device": "cpu",
+  "platform": "Linux-6.18.44-fc-v1523-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "torch": "2.15.0+cu132",
+  "threads": 1
+}
