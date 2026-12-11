@@ -1,2 +1,0 @@
-top_k,seed,steps,val_loss,step_time_ms,step_time_median_ms,train_time_s,total_params,active_params,active_expert_params,gate_params_per_layer
-2,2,300,5.343726802152746,482.8355247643084,472.4943119999807,145.37939002400708,3301640,2774792,526848,516
