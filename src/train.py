@@ -15,6 +15,20 @@ from src.model import ModelConfig, MoETransformer
 from src.routing import TopKRouter
 
 
+def balance_loss(logits, top_k):
+    """Switch-style load-balancing loss: E * sum_i f_i * P_i (минимум 1 при равномерной нагрузке).
+
+    f_i -- доля назначений токенов эксперту i (недифференцируема),
+    P_i -- средняя вероятность gate для эксперта i (градиент идёт через неё).
+    """
+    n = logits.size(-1)
+    probs = logits.reshape(-1, n).softmax(dim=-1)
+    ids = probs.topk(top_k, dim=-1).indices
+    f = torch.zeros(n, device=logits.device).scatter_add_(
+        0, ids.flatten(), torch.ones(ids.numel(), device=logits.device)) / ids.numel()
+    return n * (f.detach() * probs.mean(dim=0)).sum()
+
+
 def sync(device):
     if device.type == "cuda":
         torch.cuda.synchronize()
@@ -56,6 +70,8 @@ def main():
     p.add_argument("--eval_every", type=int, default=100)
     p.add_argument("--warmup_steps", type=int, default=20,
                    help="шаги, исключаемые из среднего step time")
+    p.add_argument("--aux_coef", type=float, default=0.0,
+                   help="вес load-balancing loss (0 -- без балансировки)")
     p.add_argument("--out_dir", default="results")
     args = p.parse_args()
     if args.steps <= args.warmup_steps:
@@ -80,6 +96,14 @@ def main():
     # На один токен: всё вне экспертов (вкл. gate и embedding-таблицы) + k экспертов в слое.
     active_expert = expert_params * args.top_k * config.n_layers
 
+    aux_terms = []
+    if args.aux_coef > 0:
+        def collect(gate, inputs, logits):
+            if gate.training:
+                aux_terms.append(balance_loss(logits, args.top_k))
+        for b in model.blocks:
+            b.moe.router.gate.register_forward_hook(collect)
+
     run = f"top{args.top_k}_seed{args.seed}"
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -91,8 +115,13 @@ def main():
         sync(device)
         start = time.perf_counter()
         optimizer.zero_grad(set_to_none=True)
-        _, loss = model(x, y)
-        loss.backward()
+        aux_terms.clear()
+        _, loss = model(x, y)  # loss -- кросс-энтропия
+        total = loss
+        if aux_terms:
+            aux = torch.stack(aux_terms).mean()
+            total = loss + args.aux_coef * aux
+        total.backward()
         optimizer.step()
         sync(device)
         elapsed = time.perf_counter() - start
@@ -117,6 +146,9 @@ def main():
         "active_params": total_params - all_experts + active_expert,
         "active_expert_params": active_expert,
         "gate_params_per_layer": gate_params,
+        "aux_coef": args.aux_coef,
+        # средняя по слоям максимальная доля токенов у одного эксперта (1/n_experts -- идеал)
+        "max_expert_share": sum(max(l) for l in loads) / len(loads),
     }
     for name, rows in ((f"{run}_history.csv", history), (f"{run}_summary.csv", [summary])):
         with (out / name).open("w", newline="") as f:
